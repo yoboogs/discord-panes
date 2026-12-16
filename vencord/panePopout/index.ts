@@ -524,7 +524,7 @@ class Panes {
             ReadState: st("ReadStateStore"), GuildReadState: st("GuildReadStateStore"), User: st("UserStore"),
             PrivateSort: st("PrivateChannelSortStore"), Threads: st("ActiveJoinedThreadsStore"),
             GuildSettings: st("UserGuildSettingsStore"), Presence: st("PresenceStore"), Media: st("MediaEngineStore"),
-            RTC: st("RTCConnectionStore"),
+            RTC: st("RTCConnectionStore"), VoiceState: st("VoiceStateStore"), Member: st("GuildMemberStore"),
             ExpandedFolders: st("ExpandedGuildFolderStore"), CategoryCollapse: st("CategoryCollapseStore"),
         };
         this.chat = { Message: st("MessageStore"), PendingReply: st("PendingReplyStore") };
@@ -926,6 +926,26 @@ class Panes {
         };
     }
 
+    // the people in a voice channel, as Discord lists them under it: not cursor stops
+    voiceUserRows(c: any, gid: string): Row[] {
+        const { VoiceState, Member, User } = this.S;
+        const states = Object.values<any>(safe(() => VoiceState.getVoiceStatesForChannel(c.id), {}) || {});
+        return states.map(vs => {
+            const u = safe(() => User.getUser(vs.userId), null);
+            const name = safe(() => Member.getNick(gid, vs.userId), null) || u?.globalName || u?.username || "unknown";
+            return { vs, u, name };
+        }).sort((a, b) => a.name.localeCompare(b.name)).map(({ vs, u, name }) => {
+            const av = u ? safe(() => u.getAvatarURL(gid, 32), null) : null;
+            const muted = vs.selfMute || vs.mute || vs.suppress, deaf = vs.selfDeaf || vs.deaf;
+            const icons = (vs.selfStream ? '<span class="live">live</span>' : "") + (vs.selfVideo ? '<span class="cam">cam</span>' : "") +
+                (muted ? svg("mic", ICONS.slash) : "") + (deaf ? svg("headphones", ICONS.slash) : "");
+            return {
+                html: `<div class="vu" style="--depth:1"><span class="av">${av ? `<img src="${esc(av)}" alt="">` : ""}</span>` +
+                    `<span class="name">${esc(name)}</span><span class="vi">${icons}</span></div>`,
+            };
+        });
+    }
+
     guildChannelRows(gid: string) {
         const { GuildChannel, Threads, SelectedChannel } = this.S;
         const all = safe(() => GuildChannel.getChannels(gid), {}) || {};
@@ -959,13 +979,17 @@ class Panes {
                 const collapsed = this.collapsed.has(cat.id);
                 rows.push({ act: { kind: "category", id: cat.id }, html: `<div class="cat">${collapsed ? "+" : "-"} ${esc((cat.name || "").toLowerCase())}</div>` });
                 if (collapsed) {
-                    for (const c of items) if (c.id === selectedId) rows.push(this.channelRow(c, { gid, prefix: prefixFor(c) }));
+                    for (const c of items) {
+                        const people = this.voiceUserRows(c, gid);
+                        if (c.id === selectedId || people.length) rows.push(this.channelRow(c, { gid, prefix: prefixFor(c) }), ...people);
+                    }
                     continue;
                 }
             }
             for (const c of items) {
                 rows.push(this.channelRow(c, { gid, prefix: prefixFor(c) }));
                 for (const t of threadsByParent[c.id] || []) rows.push(this.channelRow(t, { gid, depth: 1, prefix: "└" }));
+                rows.push(...this.voiceUserRows(c, gid));
             }
         }
         return rows;
@@ -1823,6 +1847,14 @@ body.mouse .ch:hover { background: var(--hover); color: var(--text-3, #bbb); }
 .ch.muted { color: var(--text-5, #666); }
 .ch.sel { background: var(--active); color: var(--text-1, #eee); }
 .ch.dm { padding-top: 4px; padding-bottom: 4px; }
+.vu { display: flex; align-items: center; gap: 6px; margin: 0 8px; padding: 2px 8px; padding-left: calc(8px + var(--depth, 0) * 14px + 1ch + 6px);
+  color: var(--text-4, #999); white-space: nowrap; font-size: 13px; }
+.vu .av { width: 18px; height: 18px; }
+.vu .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.vu .vi { display: flex; align-items: center; gap: 4px; flex: none; color: var(--text-5, #666); }
+.vu .vi svg { width: 13px; height: 13px; }
+.vu .live { padding: 0 4px; font-size: 10px; color: var(--bg-4, #181818); background: var(--accent-new, var(--red-2, #e66)); }
+.vu .cam { font-size: 10px; }
 .av { position: relative; width: 24px; height: 24px; flex: none; background: var(--bg-2, #333); }
 .av img { width: 100%; height: 100%; object-fit: cover; }
 .st { position: absolute; right: -3px; bottom: -3px; width: 8px; height: 8px; border: 2px solid var(--bg-4, #181818); background: var(--offline, #777); }
